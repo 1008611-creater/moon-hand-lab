@@ -60,7 +60,7 @@
         hands.push({p,span,side:label?.score>.79?label.categoryName:null});
       }
       tracks=tracks.filter(t=>now-t.at<1150);
-      const pause=()=>{for(const t of tracks){t.pose='unknown';t.count=0;t.gap=true;}onFrame([],true);};
+      const pause=()=>{for(const t of tracks){t.pose='unknown';t.count=0;t.gap=true;}onFrame([],hands.length>1);};
       if (!hands.length) {for(const t of tracks){t.pose='unknown';t.count=0;t.gap=true;}onFrame([],false);return;}
       if (hands.length===2) {
         const [a,b]=hands, avg=(a.span+b.span)/2;
@@ -79,10 +79,19 @@
         for(const t of tracks)if(!assigned.includes(t))choose(i+1,[...assigned,t],sum+cost(hands[i],t));
         if(tracks.length+assigned.filter(x=>!x).length<2)choose(i+1,[...assigned,null],sum+2.1);
       }
-      choose(0,[],0);possibilities.sort((a,b)=>a.sum-b.sum);
-      if(tracks.length && possibilities.length>1 && possibilities[1].sum-possibilities[0].sum<.28) return pause();
-      const owners=possibilities[0].assigned;
-      if (owners.some((t,i)=>t && cost(hands[i],t)>2.18)) return pause();
+      let owners;
+      if(hands.length===1 && tracks.length<=1){
+        // A new track is not a competing second hand. Never signal a crossing here.
+        const t=tracks[0],h=hands[0];
+        const moved=t?cost(h,t):Infinity;
+        if(t && moved<2.85 && !(t.side && h.side && t.side!==h.side && moved>1.28))owners=[t];
+        else {tracks=[];owners=[null]}
+      }else{
+        choose(0,[],0);possibilities.sort((a,b)=>a.sum-b.sum);
+        if(!possibilities.length || (tracks.length && possibilities.length>1 && possibilities[1].sum-possibilities[0].sum<.28))return pause();
+        owners=possibilities[0].assigned;
+        if(owners.some((t,i)=>t && cost(hands[i],t)>2.65))return pause();
+      }
       for(const t of tracks) if(!owners.includes(t)){t.pose='unknown';t.count=0;t.gap=true;}
       const out=hands.map(({p,span,side},i)=>{
         let t=owners[i];
@@ -92,22 +101,25 @@
         const extended=tip=>dist(p[tip],p[0])>dist(p[tip-2],p[0])*1.14 && dist(p[tip],p[tip-3])>dist(p[tip-2],p[tip-3])*1.32;
         const index=extended(8),others=[12,16,20].filter(extended).length;
         const folded=[8,12,16,20].filter(i=>dist(p[i],p[0])<dist(p[i-2],p[0])*1.04 && dist(p[i],p[i-3])<span*.75).length;
-        const edge=[0,8,12,16,20].some(i=>p[i].x<.012||p[i].x>.988||p[i].y<.012||p[i].y>.988);
-        const clipped=[p[4],p[8]].some(v=>v.x<.008||v.y<.008||v.x>.992||v.y>.992);
+        const outside=i=>p[i].x<.012||p[i].x>.988||p[i].y<.012||p[i].y>.988;
+        const cropped=[8,12,16,20].filter(outside).length;
+        const edge=[0,5,9,13,17].filter(outside).length>=2 || cropped>=3;
+        const fingers=Number(index)+others;
+        const palmVisible=!edge && fingers>=3 && folded<=1 && pinch>=.58;
         let next='unknown';
-        if(!clipped){
-          if(!edge && folded>=3 && !index && others===0)next='fist';
-          else if(pinch<.46 || (t.pose==='pinch' && pinch<.67))next='pinch';
-          else if(pinch>=.58) {
-            if((index && others>=2)||others===3)next='palm';
-            else if(index && others===0)next='point';
-            else if(index || others>0 || pinch>.78)next='open';
+        if(!edge){
+          if(folded>=3 && !index && others<=1 && cropped===0)next='fist';
+          else if(!outside(4) && !outside(8) && (pinch<.48 || (t.pose==='pinch' && pinch<.66)))next='pinch';
+          else if(palmVisible)next='palm';
+          else if(pinch>=.58 && !outside(8)){
+            if(index && others===0)next='point';
+            else if(fingers>0 || pinch>.78)next='open';
           }
         }
         if(next!==t.candidate){t.candidate=next;t.count=0;}
         t.count++;
         // Suppress tentative releases instead of moving the ball with spreading fingers.
-        const pending=next!==t.pose && t.count<2 && !(next==='pinch' && pinch<.29);
+        const pending=next!==t.pose && t.count<2;
         if(!pending)t.pose=next;
         const pose=pending?'unknown':t.pose;
         const move=t.gap?1:Math.max(dist(p[8],t.p[8]),dist(p[4],t.p[4]))/span;
@@ -116,7 +128,7 @@
         Object.assign(t,{at:now,wrist:p[0],span,side:side||t.side,p:points,gap:false});
         const base=palm(points);
         const aim=pose==='fist'?base:pose==='point'?points[8]:pose==='palm'?palm(points):center(points[4],points[8]);
-        return {base,edge,span,folded,gap:pinch,id:t.id,x:aim.x,y:aim.y,pose,points};
+        return {base,edge,span,ratio,folded,fingers,palmVisible,side:t.side,gap:pinch,id:t.id,x:aim.x,y:aim.y,pose,points};
       });
       onFrame(out,false);
     }
@@ -129,7 +141,7 @@
           interpret(detector.detectForVideo(video,now),now);
         } else if(now-lastFrame>320 && tracks.length) {
           for(const t of tracks){t.pose='unknown';t.gap=true;t.count=0;}
-          onFrame([],true);lastFrame=now;
+          onFrame([],false);lastFrame=now;
         }
       } catch(e){fail(e);return;}
       if(!stopped)raf=requestAnimationFrame(tick);
