@@ -19,11 +19,11 @@ button{font-weight:600;line-height:1.3;min-height:clamp(32px,5.7cqw,46px);touch-
 @media(orientation:landscape) and (max-height:360px){#hint{top:14%}button{min-height:29px;padding:.38em .8em}}
 </style><main><canvas width="1500" height="900" aria-label="摊掌向上托球，停稳放球，回拨时间并移动剖面"></canvas><header><h1><i>03 /</i>月面沙盘</h1><span id=status>触控体验</span><button id=help>玩法</button><button id=reset>重来</button><button id=camera>开启前摄</button></header><div id=hint role="status" aria-live="polite"></div><video muted playsinline hidden></video><footer><button id=demo>看演示</button><button id=play>落球</button><input id=replay aria-label="回放进度" type=range min=0 max=1000 value=0 disabled><button id=section>划开沙盘</button></footer></main><dialog><button id=closeHelp>关闭</button><h2>用手托起小球</h2>
 <p><strong>摊掌托球</strong>　支稳手机，点「开启前摄」。让手心朝向镜头，看到手掌后往上托。停稳约一秒，圆环走满，球就落下。想换高度，继续移动手掌。</p>
-<p><strong>自己选松手时机</strong>　握拳或捏合两指就能抓球，张开手释放。手暂时出画，球会等你，摊掌再往上托就能接回。</p>
+<p><strong>自己选松手时机</strong>　握拳或捏合两指就能抓球，张开手释放。短暂跟丢时，手回到画面里就能继续。离开久了，球会停住，摊掌再往上托就能接回。</p>
 <p><strong>回放和切面</strong>　球落定后，摊掌向左拨，向右继续。伸出食指上下移动，查看沙坑切面。两只手可以分开操作。</p>
 <p><strong>用触屏玩</strong>　按住球上拖再松开。拖动时间条回看，上下划沙盘看切面。</p>
 <p>演示使用预设动作。沙面和飞沙用于示意，不能据此测量实际坑深。</p>
 <p>镜头默认关闭，图像只在本页处理。请使用支持摄像头权限的浏览器。离开页面或切到后台会关闭镜头。</p><p id=notice></p><p>Hand tracking · Google MediaPipe Hand Landmarker · <a style="color:#aff4da" href="./LICENSE-MediaPipe.txt">Apache 2.0</a></p></dialog>
-<script>window.makeDetector=async function loadModel(){const el=document.createElement("script");el.src="./detector.js?v=2";await new Promise((ok,no)=>{el.onload=ok;el.onerror=()=>no(Error("模型下载失败，请检查网络后重试"));document.head.appendChild(el)});if(window.makeDetector===loadModel)throw Error("模型未加载");return window.makeDetector()}</script><script src="hands.js?v=41"></script><script src="scene.js"></script><script src="interaction.js?v=41"></script></html>
+<script>window.makeDetector=async function loadModel(){const el=document.createElement("script");el.src="./detector.js?v=2";await new Promise((ok,no)=>{el.onload=ok;el.onerror=()=>no(Error("模型下载失败，请检查网络后重试"));document.head.appendChild(el)});if(window.makeDetector===loadModel)throw Error("模型未加载");return window.makeDetector()}</script><script src="hands.js?v=5"></script><script src="scene.js"></script><script src="interaction.js?v=5"></script></html>
 
 

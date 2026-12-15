@@ -2,7 +2,7 @@
 'use strict';
 const $=id=>document.getElementById(id),cv=document.querySelector('canvas'),c=cv.getContext('2d'),video=document.querySelector('video'),dialog=document.querySelector('dialog');
 const clamp=(v,l=0,h=1)=>Math.min(h,Math.max(l,v)),mix=(a,b,k)=>a+(b-a)*clamp(k),smooth=k=>clamp(k)**2*(3-2*clamp(k));
-let fistHeld=false,anchor,pendingCam,s,run,origin,hasRecord,drag,hold,pausedHold,palm,point,seen=[],ambig=false,cameraStop,epoch=0,loading=false,show=0,prev=0,lastPaint=0,ctx,notice='',noteEnd=0;
+let nextPaint=0,fistHeld=false,anchor,pendingCam,s,run,origin,hasRecord,drag,hold,pausedHold,palm,point,seen=[],ambig=false,cameraStop,epoch=0,loading=false,show=0,prev=0,lastPaint=0,ctx,notice='',noteEnd=0;
 function sound(freq,duration=.09){if(!ctx||ctx.state!=='running')return;const o=ctx.createOscillator(),g=ctx.createGain();o.type='sine';o.frequency.value=freq;o.frequency.exponentialRampToValueAtTime(freq*.42,ctx.currentTime+duration);g.gain.setValueAtTime(.12,ctx.currentTime);g.gain.exponentialRampToValueAtTime(.001,ctx.currentTime+duration);o.connect(g);g.connect(ctx.destination);o.start();o.stop(ctx.currentTime+duration)}
 function unlock(){try{ctx??=new AudioContext();ctx.resume().catch(()=>{})}catch{}}
 document.addEventListener('pointerdown',unlock);
@@ -15,18 +15,18 @@ function scrub(t){run=false;sample(t)}
 function cutAt(y){if(!hasRecord||s.t===0)return;s.cut=clamp((y-390)/68,-1,1)}
 function near(h){return Math.hypot(h.x-s.x,h.y-s.y)<102}
 // Times are in milliseconds. Movement distances use the stage's 1000 x 600 units.
-const sensitivity={minSpan:.075,keepSpan:.060,grace:330,steady:900,stillRadius:16,travelX:1.22,travelY:1.85};
+const sensitivity={minSpan:.075,keepSpan:.060,grace:420,steady:900,stillRadius:16,travelX:1.22,travelY:1.85};
 const closes=h=>h.pose==='fist'||h.pose==='pinch';
 const clearHand=h=>h&&!h.edge&&h.span>=sensitivity.minSpan;
 const openHand=h=>h.pose==='palm'||(h.pose==='open'&&h.fingers>=2&&h.folded<=1&&h.gap>.66);
 // Weight the wrist so turning or opening the fingers does not move the ball.
 const pos=h=>({x:mix(h.base.x,h.points[0].x,.64)*1000,y:mix(h.base.y,h.points[0].y,.64)*600});
-let pointingUntil=0,liftStart=null,steady=null,lifting=false,lastSeenAt=0,lastBase=null,recoverId=null,hardPause=false,dropProgress=0;
+let trace=[],traceAt=-Infinity,resume=null,farReturn=null,stalled=false,pointingUntil=0,liftStart=null,steady=null,lifting=false,lastSeenAt=0,lastBase=null,recoverId=null,hardPause=false,dropProgress=0;
 function cancelCarry(){
- pointingUntil=0;liftStart=steady=recoverId=lastBase=null;dropProgress=0;lifting=hardPause=pausedHold=false;hold=null;
+ trace=[];traceAt=-Infinity;resume=farReturn=null;pointingUntil=0;liftStart=steady=recoverId=lastBase=null;dropProgress=0;lifting=hardPause=pausedHold=false;hold=null;
 }
 function take(h,start=null){
- const p=pos(h);lifting=!!start;fistHeld=h.pose==='fist';
+ const p=pos(h);resume=farReturn=null;lifting=!!start;fistHeld=h.pose==='fist';
  anchor={x:start?.x??p.x,y:start?.y??p.y,bx:s.x,by:s.y};
  hold=h.id;pausedHold=hardPause=false;lastSeenAt=performance.now();lastBase=p;
  dropProgress=0;steady=liftStart=recoverId=palm=point=null;sound(760);grab(s.x,s.y);
@@ -34,23 +34,31 @@ function take(h,start=null){
 function pauseCarry(hard=false){
  if(hold!=null){pausedHold=true;hardPause=hardPause||hard}
  palm=point=liftStart=null;
+ if(hard)farReturn=resume=null;
  if(hard||!lifting){steady=null;dropProgress=0}
  else if(steady)steady.gap=true;
 }
 function moveBall(h){
- const p=pos(h),x=anchor.bx+(p.x-anchor.x)*sensitivity.travelX,y=anchor.by+(p.y-anchor.y)*sensitivity.travelY;
+ const p=pos(h);
+ let x=anchor.bx+(p.x-anchor.x)*sensitivity.travelX,y=anchor.by+(p.y-anchor.y)*sensitivity.travelY;
+ if(resume){
+  const t=(performance.now()-resume.at)/160;
+  const k=smooth((t-.35)/.65);
+  x=mix(resume.fromX,x,k);y=mix(resume.fromY,y,k);
+  if(k>=1)resume=null;
+ }
  grab(Math.abs(x-s.x)>3?x:s.x,Math.abs(y-s.y)>3?y:s.y);
  if(x<300||x>700){anchor.x=p.x;anchor.bx=s.x}
  if(y<115||y>328){anchor.y=p.y;anchor.by=s.y}
 }
 function tryLift(h,now){
  if(!clearHand(h)||(!openHand(h)&&!h.palmVisible)||seen.length!==1){liftStart=null;return false}
- const p=pos(h);
- if(!liftStart||liftStart.id!==h.id||now-liftStart.at>1300||p.y>liftStart.y||Math.abs(p.x-liftStart.x)>68){
+ const p=pos(h),lateral=liftStart?Math.abs(p.x-liftStart.x)*clamp(h.ratio*.6,.36,1.15):0;
+ if(!liftStart||liftStart.id!==h.id||now-liftStart.at>1300||p.y>liftStart.y||lateral>68){
   liftStart={...p,id:h.id,at:now};return false;
  }
  const rise=liftStart.y-p.y;
- if(!openHand(h)||rise<clamp(h.span*125,18,29)||rise<Math.abs(p.x-liftStart.x)*.78)return false;
+ if(!openHand(h)||rise<clamp(h.span*125,18,29)||rise<lateral*.78)return false;
  if(s.t>0)sample(0);
  take(h,liftStart);moveBall(h);return true;
 }
@@ -77,30 +85,67 @@ function carry(h,now){
   if(!steady||d>sensitivity.stillRadius||now-steady.last>sensitivity.grace){
    steady={...p,elapsed:0,last:now,count:0};
   }
+  // Center the stillness target on the first few observations, not a single
+  // noisy landing frame. Then lock it so a slow, deliberate drift still counts.
+  if(steady.count<4){
+   steady.x=mix(steady.x,p.x,1/(steady.count+1));
+   steady.y=mix(steady.y,p.y,1/(steady.count+1));
+  }
   steady.moving=false;
-  if(!steady.gap)steady.elapsed+=Math.min(220,now-steady.last);
+  // Count only a stable, observed return. An intermittent stream can still
+  // complete the ring, but missing frames never trigger a release by themselves.
+  const elapsed=now-steady.last,confirm=steady.missed&&steady.elapsed<sensitivity.steady;
+  if(!steady.gap)steady.elapsed+=steady.missed?(elapsed<=240&&openHand(h)?elapsed*.5:0):Math.min(220,elapsed);
+  steady.missed=false;
   steady.last=now;steady.gap=false;steady.count++;
   dropProgress=clamp(steady.elapsed/sensitivity.steady);
-  if(dropProgress>=1&&steady.count>=4&&openHand(h))drop();
+  if(!confirm&&dropProgress>=1&&steady.count>=4&&openHand(h))drop();
  }else if(h.pose==='palm'||(!fistHeld&&['point','open'].includes(h.pose))||
           (fistHeld&&h.pose==='open'&&h.folded===0&&h.gap>.82))drop();
 }
-function frame(hands,conflict){
+function frame(hands,conflict,info){
  if(show||dialog.open)return;
  const now=performance.now();
+ stalled=!!info?.stalled;
  seen=hands.map(h=>({...h,x:h.x*1000,y:h.y*600}));ambig=!!conflict;
- if(conflict||!seen.length){pauseCarry(conflict);recoverId=null;return}
+ if(conflict||info?.reset||stalled){
+  pauseCarry(true);recoverId=null;trace=[];resume=null;return;
+ }
+ if(!seen.length){
+  // Keep the last good baseline during a short camera miss. No inferred gesture,
+  // elapsed release time, replay advance or automatic handoff is allowed here.
+  if(hold!=null){
+   pausedHold=true;
+   if(steady)steady.missed=true;
+   if(now-lastSeenAt>sensitivity.grace)pauseCarry(true);
+  }
+  if(now-traceAt>sensitivity.grace){liftStart=palm=point=recoverId=null;trace=[]}
+  return;
+ }
+ trace=seen;traceAt=now;
  if(drag||run){liftStart=null;return}
  if(hold!=null){
   const active=seen.find(v=>v.id===hold);
   if(!pausedHold&&(!active||active.edge||active.span<sensitivity.keepSpan||now-lastSeenAt>sensitivity.grace))pauseCarry(!active||now-lastSeenAt>sensitivity.grace);
-  if(!active||now-lastSeenAt>sensitivity.grace)hardPause=true;
+  const checking=farReturn&&active&&now-farReturn.at<=240;
+  if(!active||(!checking&&now-lastSeenAt>sensitivity.grace))hardPause=true;
   if(pausedHold){
    const p=active&&pos(active);
-   const nearLast=p&&lastBase&&Math.hypot(p.x-lastBase.x,p.y-lastBase.y)<Math.max(78,active.span*600);
-   if(!hardPause&&nearLast&&!active.edge&&active.span>=sensitivity.keepSpan&&now-lastSeenAt<=sensitivity.grace){
-    // Bridge a missed frame without teleporting or replaying unseen travel.
-    anchor={...p,bx:s.x,by:s.y};pausedHold=false;
+   const sx=active?clamp(active.ratio*.60,.34,1.18):1;
+   const nearLast=p&&lastBase&&Math.hypot((p.x-lastBase.x)*sx,p.y-lastBase.y)<clamp(active.span*1040,99,205);
+   const visible=active&&!active.edge&&active.span>=sensitivity.keepSpan;
+   const inTime=now-lastSeenAt<=sensitivity.grace;
+   const confirmed=checking&&Math.hypot((p.x-farReturn.x)*sx,p.y-farReturn.y)<clamp(active.span*780,65,138);
+   if(!hardPause&&visible&&!nearLast&&!confirmed&&inTime){
+    // A fast move can cross two palm widths in one missed frame. Confirm the
+    // same track in its new position before transporting the ball there.
+    farReturn={...p,at:now};return;
+   }
+   if(!hardPause&&visible&&((nearLast&&inTime)||confirmed)){
+    farReturn=null;
+    // Preserve displacement across the gap, but blend it in rather than jumping.
+    if(!resume)resume={at:now,fromX:s.x,fromY:s.y};
+    pausedHold=false;
    }else{
     const h=active||(seen.length===1?seen[0]:null);
     if(!clearHand(h))return;
@@ -143,9 +188,13 @@ function frame(hands,conflict){
  }
 }
 
-function stopCam(){cancelCarry();epoch++;pendingCam?.abort();pendingCam=null;cameraStop?.();cameraStop=null;for(const t of video.srcObject?.getTracks()||[])t.stop();video.srcObject=null;video.hidden=true;seen=[];loading=ambig=pausedHold=false;hold=palm=point=null;$('camera').textContent='开启前摄'}
+function stopCam(){stalled=false;cancelCarry();epoch++;pendingCam?.abort();pendingCam=null;cameraStop?.();cameraStop=null;for(const t of video.srcObject?.getTracks()||[])t.stop();video.srcObject=null;video.hidden=true;seen=[];loading=ambig=pausedHold=false;hold=palm=point=null;$('camera').textContent='开启前摄'}
 function error(e){stopCam();$('notice').textContent=e.name==='NotAllowedError'?'没有获得相机权限，仍可用鼠标或触屏。':('前摄暂不可用。'+String(e.message||'请切换浏览器').slice(0,115));if(!dialog.open)dialog.showModal()}
-$('camera').onclick=async()=>{if(cameraStop||loading){stopCam();return}show=0;pendingCam=new AbortController();const n=++epoch;loading=true;$('camera').textContent='取消开启';$('notice').textContent='';try{let off=await window.startHands(video,(h,b)=>{if(epoch===n)frame(h,b)},e=>{if(epoch===n)error(e)},pendingCam.signal);if(n!==epoch||document.hidden){off();return}cameraStop=off;video.hidden=false;loading=false;$('camera').textContent='关闭前摄'}catch(e){if(n===epoch)error(e)}};
+$('camera').onclick=async()=>{if(cameraStop||loading){stopCam();return}show=0;pendingCam=new AbortController();const n=++epoch;loading=true;$('camera').textContent='取消开启';$('notice').textContent='';try{let off=await window.startHands(video,(h,b,info)=>{if(epoch===n)frame(h,b,info)},e=>{if(epoch===n)error(e)},pendingCam.signal,()=>hasRecord?2:1);if(n!==epoch||document.hidden){off();return}cameraStop=off;
+ // The detector was registered after the first paint loop. Run it first from
+ // now on so this refresh shows the newest position, even on a slow phone.
+ if(nextPaint){cancelAnimationFrame(nextPaint);nextPaint=requestAnimationFrame(paint)}
+ video.hidden=false;loading=false;$('camera').textContent='关闭前摄'}catch(e){if(n===epoch)error(e)}};
 window.addEventListener('pagehide',stopCam);document.addEventListener('visibilitychange',()=>{if(document.hidden)stopCam()});
 $('help').onclick=()=>{pauseCarry(true);dialog.showModal()};$('closeHelp').onclick=()=>dialog.close();$('reset').onclick=reset;
 $('demo').onclick=()=>{if(show){reset();return}reset();show=performance.now()};
@@ -178,7 +227,7 @@ function upCue(x,y){
  c.beginPath();c.moveTo(0,16);c.lineTo(0,-13);c.moveTo(-11,-2);c.lineTo(0,-14);c.lineTo(11,-2);c.stroke();c.restore();
 }
 function ring(x,y,r,color){c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.strokeStyle=color;c.lineWidth=2.4;c.stroke()}
-function drawHand(h){const color=h.pose==='point'?'#ffd98a':'#98ffe2';c.save();c.lineJoin=c.lineCap='round';c.globalAlpha=.52;for(const seq of [[0,1,2,3,4],[0,5,6,7,8],[5,9,10,11,12],[9,13,14,15,16],[13,17,18,19,20],[17,0]]){c.beginPath();for(const i of seq)c.lineTo(h.points[i].x*1000,h.points[i].y*600);c.strokeStyle=color;c.lineWidth=5;c.stroke()}c.globalAlpha=1;ring(h.x,h.y,14,color);c.restore()}
+function drawHand(h,alpha=1){const color=h.pose==='point'?'#ffd98a':'#98ffe2';c.save();c.lineJoin=c.lineCap='round';c.globalAlpha=.52*alpha;for(const seq of [[0,1,2,3,4],[0,5,6,7,8],[5,9,10,11,12],[9,13,14,15,16],[13,17,18,19,20],[17,0]]){c.beginPath();for(const i of seq)c.lineTo(h.points[i].x*1000,h.points[i].y*600);c.strokeStyle=color;c.lineWidth=5;c.stroke()}c.globalAlpha=alpha;ring(h.x,h.y,14,color);c.restore()}
 function ghost(t){
  function cue(x,y,label,color){c.save();c.translate(x,y);c.strokeStyle=color;c.fillStyle='#071c2cda';c.lineWidth=1.6;c.beginPath();c.roundRect(-36,-16,72,32,16);c.fill();c.stroke();c.fillStyle=color;c.font='600 15px system-ui';c.textAlign='center';c.textBaseline='middle';c.fillText(label,0,0);c.restore()}
  if(t<3){cue(s.x,s.y+79,'手掌','#9af9da');if(t<2.1)upCue(s.x+72,s.y);else countdown(clamp((t-2.1)/.9))}else if(t>=14)cue(s.x+95,s.y,'握拳','#9af9da');
@@ -190,8 +239,9 @@ function hintFor(aim,cam,now){
  if(run)return '观察小球撞击沙面';
  if(drag)return drag.ball?'松手放球':'上下拖动切面';
  if(!cam)return s.t>0?'拖动时间条回看撞击':'开启前摄玩手势，或按住球往上拖';
+ if(stalled)return '前摄画面停住了，试试重新开启前摄';
  if(ambig)return '两只手分开一点';
- if(!seen.length)return pausedHold?'球已停住，手放回画面里':'张开一只手，手心朝镜头';
+ if(!seen.length)return pausedHold?'球已停住，把手放回镜头中间':'张开一只手，手心朝镜头';
  if(aim.edge)return '手往画面中间移一点';
  if(aim.span<(hold!=null&&!pausedHold?sensitivity.keepSpan:sensitivity.minSpan))return '手靠近镜头一点';
  if(pausedHold)return '摊开手掌，再往上托一次';
@@ -209,27 +259,37 @@ function hintFor(aim,cam,now){
 function label(id,value){const el=$(id);if(el.textContent!==value)el.textContent=value}
 const poseText={fist:'握拳',pinch:'捏合',point:'食指',palm:'手掌',open:'手掌',unknown:'已看到手'};
 function paint(now){
- requestAnimationFrame(paint);if(now-lastPaint<(cameraStop?31:16))return;lastPaint=now;
+ nextPaint=requestAnimationFrame(paint);if(now-lastPaint<(cameraStop?31:16))return;lastPaint=now;
  let help='';if(show)help=demo((now-show)/1000);else if(run){
   const old=s.t;sample(s.t+Math.min(100,Math.max(0,now-prev))/1520);if(old<.4&&s.t>=.4)sound(130,.23);if(s.t===1)run=false;
  }
  prev=now;
- c.setTransform(1.5,0,0,1.5,0,0);paintScene(c,s);if(!s.t)ring(s.x,s.y,38+2*Math.sin(now/320),hold!=null?'#8dffe1':'#ffecbbaf');if(s.cut!=null)for(const x of [140,860])ring(x,390+s.cut*68,9,'#a1ffef');if(!show)seen.forEach(drawHand);else ghost((now-show)/1000);
- const cam=!!cameraStop;const aim=seen.find(h=>h.id===hold)||seen[0];
- if(cam&&!show&&aim&&!s.t&&!drag){
-  const held=hold!=null&&!pausedHold;
-  if(held){
-   c.save();c.beginPath();c.moveTo(aim.x,aim.y);c.lineTo(s.x,s.y);c.strokeStyle='#91ffcfcc';c.lineWidth=2;c.setLineDash([5,7]);c.stroke();c.restore();
-   ring(s.x,s.y,43,'#94ffd9');ring(aim.x,aim.y,22,'#94ffd9');
+ c.setTransform(1.5,0,0,1.5,0,0);paintScene(c,s);if(!s.t)ring(s.x,s.y,38+2*Math.sin(now/320),hold!=null?'#8dffe1':'#ffecbbaf');if(s.cut!=null)for(const x of [140,860])ring(x,390+s.cut*68,9,'#a1ffef');if(show)ghost((now-show)/1000);
+ const cam=!!cameraStop,aim=seen.find(h=>h.id===hold)||seen[0];
+ const age=now-traceAt;
+ const fading=cam&&!show&&!ambig&&!seen.length&&trace.length&&age<320;
+ const alpha=fading?1-smooth((age-105)/215):cam&&seen.length?1-smooth((age-225)/195):1;
+ const lastAim=fading&&!hardPause&&now-lastSeenAt<320?trace.find(h=>h.id===hold):null;
+ if(!show){
+  if(seen.length)seen.forEach(h=>drawHand(h,alpha));
+  else if(fading)trace.forEach(h=>drawHand(h,alpha));
+ }
+ const bridging=pausedHold&&!hardPause&&hold!=null&&now-lastSeenAt<320;
+ const attached=lastAim||((!pausedHold||bridging)&&hold!=null&&aim?.id===hold?aim:null);
+ const lineAlpha=bridging?Math.min(alpha,1-smooth((now-lastSeenAt-105)/215)):alpha;
+ if(cam&&!show&&!s.t&&!drag){
+  if(attached){
+   c.save();c.globalAlpha=lineAlpha;c.beginPath();c.moveTo(attached.x,attached.y);c.lineTo(s.x,s.y);c.strokeStyle='#91ffcfcc';c.lineWidth=2;c.setLineDash([5,7]);c.stroke();c.restore();
+   c.save();c.globalAlpha=lineAlpha;ring(s.x,s.y,43,'#94ffd9');ring(attached.x,attached.y,22,'#94ffd9');c.restore();
    if(lifting)countdown(dropProgress);
-  }else if(seen.length===1&&openHand(aim)&&clearHand(aim))upCue(s.x+68,s.y);
+  }else if(hold==null&&seen.length===1&&openHand(aim)&&clearHand(aim))upCue(s.x+68,s.y);
  }
  const noSignal=cam&&!seen.length&&!ambig&&!run;
- const briefGap=noSignal&&pausedHold&&!hardPause&&now-lastSeenAt<sensitivity.grace;
+ const briefGap=cam&&!show&&!ambig&&!run&&!drag&&((noSignal&&!hardPause&&trace.length&&age<320)||(bridging&&now-lastSeenAt<180));
  $('hint').classList.toggle('low',s.y<186);
  if(!briefGap){
   label('hint',help||hintFor(aim,cam,now));
-  label('status',show?'预设演示':loading?'准备中':!cam?'触控':ambig?'暂停':pausedHold?'等你接回':hold!=null?(lifting?'托住了':'已抓住'):noSignal?'等待入镜':seen.map(v=>poseText[v.pose]).join(' + '));
+  label('status',show?'预设演示':loading?'准备中':!cam?'触控':stalled?'前摄暂停':ambig?'暂停':pausedHold?'等你接回':hold!=null?(lifting?'托住了':'已抓住'):noSignal?'等待入镜':seen.map(v=>poseText[v.pose]).join(' + '));
  }
  label('demo',show?'结束演示':'看演示');label('play',run?'暂停':s.t===1?'重放':s.t>0?'继续':'落球');label('section',s.cut==null?'划开沙盘':'合上切面');
  const replay=$('replay');replay.disabled=!hasRecord;const value=String(Math.round(s.t*1000));if(replay.value!==value)replay.value=value;
