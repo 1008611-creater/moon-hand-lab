@@ -38,6 +38,7 @@
       if (!camera || ['environment','left','right'].includes(camera.getSettings?.().facingMode)) throw new Error('没有可用的前置摄像头。');
       video.muted=true;video.playsInline=true;video.srcObject=stream;
       await video.play();
+      if(!stopped)video.hidden=false;
       if(stopped) return stop;
       detector=await window.makeDetector();
       if(stopped) {detector?.close?.();return stop;}
@@ -90,10 +91,13 @@
         const pinch=dist(p[4],p[8])/span;
         const extended=tip=>dist(p[tip],p[0])>dist(p[tip-2],p[0])*1.14 && dist(p[tip],p[tip-3])>dist(p[tip-2],p[tip-3])*1.32;
         const index=extended(8),others=[12,16,20].filter(extended).length;
+        const folded=[8,12,16,20].filter(i=>dist(p[i],p[0])<dist(p[i-2],p[0])*1.04 && dist(p[i],p[i-3])<span*.75).length;
+        const edge=[0,8,12,16,20].some(i=>p[i].x<.012||p[i].x>.988||p[i].y<.012||p[i].y>.988);
         const clipped=[p[4],p[8]].some(v=>v.x<.008||v.y<.008||v.x>.992||v.y>.992);
         let next='unknown';
         if(!clipped){
-          if(pinch<.46 || (t.pose==='pinch' && pinch<.67))next='pinch';
+          if(!edge && folded>=3 && !index && others===0)next='fist';
+          else if(pinch<.46 || (t.pose==='pinch' && pinch<.67))next='pinch';
           else if(pinch>=.58) {
             if((index && others>=2)||others===3)next='palm';
             else if(index && others===0)next='point';
@@ -110,8 +114,9 @@
         const a=t.gap?1:Math.min(.91,.38+move*1.65);
         const points=p.map((v,j)=>({x:clip(t.gap?v.x:t.p[j].x*(1-a)+v.x*a),y:clip(t.gap?v.y:t.p[j].y*(1-a)+v.y*a)}));
         Object.assign(t,{at:now,wrist:p[0],span,side:side||t.side,p:points,gap:false});
-        const aim=pose==='point'?points[8]:pose==='palm'?palm(points):center(points[4],points[8]);
-        return {gap:pinch,id:t.id,x:aim.x,y:aim.y,pose,points};
+        const base=palm(points);
+        const aim=pose==='fist'?base:pose==='point'?points[8]:pose==='palm'?palm(points):center(points[4],points[8]);
+        return {base,edge,span,folded,gap:pinch,id:t.id,x:aim.x,y:aim.y,pose,points};
       });
       onFrame(out,false);
     }
