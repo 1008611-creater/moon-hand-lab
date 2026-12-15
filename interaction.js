@@ -21,9 +21,9 @@ const clearHand=h=>h&&!h.edge&&h.span>=sensitivity.minSpan;
 const openHand=h=>h.pose==='palm'||(h.pose==='open'&&h.fingers>=2&&h.folded<=1&&h.gap>.66);
 // Weight the wrist so turning or opening the fingers does not move the ball.
 const pos=h=>({x:mix(h.base.x,h.points[0].x,.64)*1000,y:mix(h.base.y,h.points[0].y,.64)*600});
-let liftStart=null,steady=null,lifting=false,lastSeenAt=0,lastBase=null,recoverId=null,hardPause=false,dropProgress=0;
+let pointingUntil=0,liftStart=null,steady=null,lifting=false,lastSeenAt=0,lastBase=null,recoverId=null,hardPause=false,dropProgress=0;
 function cancelCarry(){
- liftStart=steady=recoverId=lastBase=null;dropProgress=0;lifting=hardPause=pausedHold=false;hold=null;
+ pointingUntil=0;liftStart=steady=recoverId=lastBase=null;dropProgress=0;lifting=hardPause=pausedHold=false;hold=null;
 }
 function take(h,start=null){
  const p=pos(h);lifting=!!start;fistHeld=h.pose==='fist';
@@ -113,6 +113,9 @@ function frame(hands,conflict){
   lastSeenAt=now;lastBase=pos(active);carry(active,now);return;
  }
  const single=seen.length===1?seen[0]:null;
+ // While cutting, a brief foreshortened index should not restart the experiment.
+ if(hasRecord&&seen.some(v=>v.pose==='point'))pointingUntil=now+220;
+ if(hasRecord&&single&&closes(single)&&now<pointingUntil)return;
  if((s.t===0||s.t===1)&&tryLift(single,now))return;
  if(s.t===0){
   const h=seen.find(v=>clearHand(v)&&closes(v));

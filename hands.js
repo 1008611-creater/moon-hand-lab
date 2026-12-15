@@ -104,12 +104,25 @@
         const outside=i=>p[i].x<.012||p[i].x>.988||p[i].y<.012||p[i].y>.988;
         const cropped=[8,12,16,20].filter(outside).length;
         const edge=[0,5,9,13,17].filter(outside).length>=2 || cropped>=3;
+        // A straight index over curled fingers is a pointer, even when its projection
+        // passes near the thumb. Measure the whole finger, not just its tip gap.
+        const straight=tip=>{
+          const len=dist(p[tip-3],p[tip-2])+dist(p[tip-2],p[tip-1])+dist(p[tip-1],p[tip]);
+          return len>.30*span && dist(p[tip-3],p[tip])>len*.90;
+        };
+        const longIndex=straight(8)&&dist(p[8],p[5])>span*.43&&dist(p[8],p[0])>1.065*dist(p[6],p[0]);
+        const peers=[12,16,20].filter(i=>straight(i)&&dist(p[i],p[i-3])>span*.38).length;
+        const projects=dist(p[8],p[0])>Math.max(dist(p[12],p[0]),dist(p[16],p[0]),dist(p[20],p[0]))+span*.27;
+        const pointer=longIndex && index && projects && others===0 && pinch>.17 && !outside(8) && dist(p[8],p[5])>span*.70;
         const fingers=Number(index)+others;
-        const palmVisible=!edge && fingers>=3 && folded<=1 && pinch>=.58;
+        const flat=longIndex&&peers===3&&fingers===4&&folded===0;
+        const compact=folded>=2 && fingers===0 && !longIndex && peers<=1;
+        const palmVisible=!edge && ((fingers>=3&&folded<=1&&pinch>=.58)||(flat&&pinch>.38));
         let next='unknown';
         if(!edge){
-          if(folded>=3 && !index && others<=1 && cropped===0)next='fist';
-          else if(!outside(4) && !outside(8) && (pinch<.48 || (t.pose==='pinch' && pinch<.66)))next='pinch';
+          if(pointer)next='point';
+          else if(((folded>=3 && !index && others<=1)||compact) && cropped===0)next='fist';
+          else if(!outside(4)&&!outside(8)&&(pinch<(flat ? .31 : .48)||(t.pose==='pinch'&&pinch<.66)))next='pinch';
           else if(palmVisible)next='palm';
           else if(pinch>=.58 && !outside(8)){
             if(index && others===0)next='point';
