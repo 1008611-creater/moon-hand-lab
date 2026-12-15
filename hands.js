@@ -1,4 +1,4 @@
-﻿// Local-only front camera input. Detector and model come from the host page.
+// Local-only front camera input. Detector and model come from the host page.
 (() => {
   'use strict';
   const clip = n => Math.max(0, Math.min(1, n));
@@ -53,8 +53,8 @@
         const raw=result.landmarks[i];
         if (raw.length!==21 || raw.some(p=>!Number.isFinite(p.x+p.y))) continue;
         const p=raw.map(v=>({x:1-v.x,y:v.y}));
-        const span=dist(p[0],p[9]);
-        if (span<.038 || span<dist(p[5],p[17])*.47) continue;
+        const span=Math.max(dist(p[0],p[9]),dist(p[5],p[17])*.90);
+        if (span<.032) continue;
         const label=(result.handedness || result.handednesses)?.[i]?.[0];
         hands.push({p,span,side:label?.score>.79?label.categoryName:null});
       }
@@ -70,7 +70,7 @@
         const scale=(h.span+t.span)/2;
         const travel=dist(h.p[0],t.wrist)/scale;
         const opposite=h.side && t.side && h.side!==t.side;
-        return travel + (opposite ? 2.4 : 0) + Math.abs(Math.log(h.span/t.span))*.35;
+        return travel + (opposite ? (hands.length===1 && tracks.length===1 ? .30 : 2.4) : 0) + Math.abs(Math.log(h.span/t.span))*.35;
       };
       const possibilities=[];
       function choose(i,assigned,sum) {
@@ -86,24 +86,24 @@
       const out=hands.map(({p,span,side},i)=>{
         let t=owners[i];
         if(!t){t={id:++sequence,pose:'unknown',count:0,gap:true};tracks.push(t);}
-        if(now-t.at>230) {t.gap=true;t.pose='unknown';t.count=0;}
+        if(now-t.at>500) {t.gap=true;t.pose='unknown';t.count=0;}
         const pinch=dist(p[4],p[8])/span;
         const extended=tip=>dist(p[tip],p[0])>dist(p[tip-2],p[0])*1.14 && dist(p[tip],p[tip-3])>dist(p[tip-2],p[tip-3])*1.32;
         const index=extended(8),others=[12,16,20].filter(extended).length;
         const clipped=[p[4],p[8]].some(v=>v.x<.008||v.y<.008||v.x>.992||v.y>.992);
         let next='unknown';
         if(!clipped){
-          if(pinch<.30 || (t.pose==='pinch' && pinch<.51))next='pinch';
-          else if(pinch>=.51) {
-            if(index && others>=2)next='palm';
+          if(pinch<.46 || (t.pose==='pinch' && pinch<.67))next='pinch';
+          else if(pinch>=.58) {
+            if((index && others>=2)||others===3)next='palm';
             else if(index && others===0)next='point';
-            else if(index || others>0)next='open';
+            else if(index || others>0 || pinch>.78)next='open';
           }
         }
         if(next!==t.candidate){t.candidate=next;t.count=0;}
         t.count++;
         // Suppress tentative releases instead of moving the ball with spreading fingers.
-        const pending=next!==t.pose && t.count<2;
+        const pending=next!==t.pose && t.count<2 && !(next==='pinch' && pinch<.29);
         if(!pending)t.pose=next;
         const pose=pending?'unknown':t.pose;
         const move=t.gap?1:Math.max(dist(p[8],t.p[8]),dist(p[4],t.p[4]))/span;
@@ -111,7 +111,7 @@
         const points=p.map((v,j)=>({x:clip(t.gap?v.x:t.p[j].x*(1-a)+v.x*a),y:clip(t.gap?v.y:t.p[j].y*(1-a)+v.y*a)}));
         Object.assign(t,{at:now,wrist:p[0],span,side:side||t.side,p:points,gap:false});
         const aim=pose==='point'?points[8]:pose==='palm'?palm(points):center(points[4],points[8]);
-        return {id:t.id,x:aim.x,y:aim.y,pose,points};
+        return {gap:pinch,id:t.id,x:aim.x,y:aim.y,pose,points};
       });
       onFrame(out,false);
     }

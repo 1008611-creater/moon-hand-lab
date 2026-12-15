@@ -2,7 +2,7 @@
 'use strict';
 const $=id=>document.getElementById(id),cv=document.querySelector('canvas'),c=cv.getContext('2d'),video=document.querySelector('video'),dialog=document.querySelector('dialog');
 const clamp=(v,l=0,h=1)=>Math.min(h,Math.max(l,v)),mix=(a,b,k)=>a+(b-a)*clamp(k),smooth=k=>clamp(k)**2*(3-2*clamp(k));
-let pendingCam,s,run,origin,hasRecord,drag,hold,pausedHold,palm,point,seen=[],ambig=false,cameraStop,epoch=0,loading=false,show=0,prev=0,lastPaint=0,ctx,notice='',noteEnd=0;
+let anchor,pendingCam,s,run,origin,hasRecord,drag,hold,pausedHold,palm,point,seen=[],ambig=false,cameraStop,epoch=0,loading=false,show=0,prev=0,lastPaint=0,ctx,notice='',noteEnd=0;
 function sound(freq,duration=.09){if(!ctx||ctx.state!=='running')return;const o=ctx.createOscillator(),g=ctx.createGain();o.type='sine';o.frequency.value=freq;o.frequency.exponentialRampToValueAtTime(freq*.42,ctx.currentTime+duration);g.gain.setValueAtTime(.12,ctx.currentTime);g.gain.exponentialRampToValueAtTime(.001,ctx.currentTime+duration);o.connect(g);g.connect(ctx.destination);o.start();o.stop(ctx.currentTime+duration)}
 function unlock(){try{ctx??=new AudioContext();ctx.resume().catch(()=>{})}catch{}}
 document.addEventListener('pointerdown',unlock);
@@ -19,12 +19,24 @@ function frame(hands,conflict){if(show||dialog.open)return;seen=hands.map(h=>({.
  if(drag||run)return;
  if(s.t===0){let h=seen.find(v=>v.id===hold);
   if(hold!=null&&!h)pausedHold=true;
-  if(hold==null||pausedHold){h=seen.find(v=>v.pose==='pinch'&&near(v)&&(hold==null||v.id===hold||seen.length===1));if(!h)return;hold=h.id;pausedHold=false;sound(760)}
-  if(h.pose==='pinch')grab(h.x,h.y);else if(['point','palm','open'].includes(h.pose))drop();return}
+  if(hold==null||pausedHold){
+   h=seen.find(v=>v.pose==='pinch'&&(hold==null||v.id===hold||seen.length===1));
+   if(!h)return;
+   anchor={x:h.x,y:h.y,bx:s.x,by:s.y};hold=h.id;pausedHold=false;sound(760);grab(s.x,s.y);
+  }
+  if(h.pose==='pinch'){
+   const x=anchor.bx+(h.x-anchor.x)*1.22,y=anchor.by+(h.y-anchor.y)*1.65;
+   grab(Math.abs(x-s.x)>3?x:s.x,Math.abs(y-s.y)>3?y:s.y);
+   if(x<300||x>700){anchor.x=h.x;anchor.bx=s.x}
+   if(y<115||y>328){anchor.y=h.y;anchor.by=s.y}
+  }else if(['point','palm','open'].includes(h.pose))drop();return}
+ if(!palm&&!point&&seen.length===1&&seen[0].pose==='pinch'){
+  const h=seen[0];sample(0);anchor={x:h.x,y:h.y,bx:s.x,by:s.y};hold=h.id;pausedHold=false;grab(s.x,s.y);sound(760);return
+ }
  const a=seen.find(v=>v.pose==='palm'&&v.id!==point?.id),b=seen.find(v=>v.pose==='point'&&v.id!==palm?.id);
  if(!a)palm=null;if(!b)point=null;
- if(a){if(!palm||palm.id!==a.id)palm={id:a.id,x:a.x};let dx=a.x-palm.x;if(Math.abs(dx)>5){palm.x=a.x;if(Math.abs(dx)<135)scrub(s.t+dx/380)}if(s.t===0)return}
- if(b&&b.x>75&&b.x<925&&b.y>185&&b.y<535){if(!point||point.id!==b.id){point={id:b.id,y:b.y,cut:s.cut??0};s.cut=point.cut}const d=b.y-point.y;if(Math.abs(d)>3)s.cut=clamp(point.cut+d/115,-1,1)}
+ if(a){if(!palm||palm.id!==a.id)palm={id:a.id,x:a.x};let dx=a.x-palm.x;if(Math.abs(dx)>5){palm.x=a.x;if(Math.abs(dx)<205)scrub(s.t+dx/270)}if(s.t===0)return}
+ if(b&&b.x>15&&b.x<985&&b.y>15&&b.y<585){if(!point||point.id!==b.id){point={id:b.id,y:b.y,cut:s.cut??0};s.cut=point.cut}const d=b.y-point.y;if(Math.abs(d)>3)s.cut=clamp(point.cut+d/115,-1,1)}
 }
 function stopCam(){epoch++;pendingCam?.abort();pendingCam=null;cameraStop?.();cameraStop=null;for(const t of video.srcObject?.getTracks()||[])t.stop();video.srcObject=null;video.hidden=true;seen=[];loading=ambig=pausedHold=false;hold=palm=point=null;$('camera').textContent='开启前摄'}
 function error(e){stopCam();$('notice').textContent=e.name==='NotAllowedError'?'没有获得相机权限，仍可用鼠标或触屏。':('前摄暂不可用。'+String(e.message||'请切换浏览器').slice(0,115));if(!dialog.open)dialog.showModal()}
@@ -49,8 +61,18 @@ function ghost(t){
 }
 function paint(now){requestAnimationFrame(paint);if(now-lastPaint<16)return;lastPaint=now;let help='';if(show)help=demo((now-show)/1000);else if(run){const old=s.t;sample(s.t+Math.min(80,now-prev)/1520);if(old<.4&&s.t>=.4)sound(130,.23);if(s.t===1)run=false}prev=now;
  c.setTransform(1.5,0,0,1.5,0,0);paintScene(c,s);if(!s.t)ring(s.x,s.y,38+2*Math.sin(now/320),hold!=null?'#8dffe1':'#ffecbbaf');if(s.cut!=null)for(const x of [140,860])ring(x,390+s.cut*68,9,'#a1ffef');if(!show)seen.forEach(drawHand);else ghost((now-show)/1000);
- const cam=!!cameraStop;$('hint').textContent=help||(now<noteEnd?notice:loading?'允许使用前摄 · 模型在本页加载':ambig?'请把两只手分开':pausedHold?'回到球旁重新捏住':run?'观察撞击':s.t>0?(cam?'摊掌左右拨时间 · 食指上下移切面':'拖动时间条倒回 · 上下拖沙盘看切面'):hold!=null||drag?'停稳，再松开':cam?'把指尖光圈移到球上，捏住提起':'按住亮球，提起再松开');
- $('status').textContent=show?'预设演示':cam?'前摄 · '+seen.length+' 只手':'触控体验';$('demo').textContent=show?'结束演示':'看演示';$('play').textContent=run?'暂停':s.t===1?'重放':s.t>0?'继续':'落球';$('section').textContent=s.cut==null?'划开沙盘':'合上切面';$('replay').disabled=!hasRecord;$('replay').value=Math.round(s.t*1000);
+ const cam=!!cameraStop;const aim=seen.find(h=>h.id===hold)||seen[0];
+ if(cam&&!show&&aim&&!s.t){
+  const held=hold!=null&&!pausedHold;
+  c.save();c.beginPath();c.moveTo(aim.x,aim.y);c.lineTo(s.x,s.y);c.strokeStyle=held?'#91ffcfcc':'#ffffff55';c.lineWidth=2;c.setLineDash([5,7]);c.stroke();c.setLineDash([]);
+  if(held){ring(s.x,s.y,43,'#94ffd9');ring(aim.x,aim.y,22,'#94ffd9')}
+  else{c.beginPath();c.arc(aim.x,aim.y,23,-Math.PI/2,-Math.PI/2+Math.PI*2*clamp((1.12-aim.gap)/.66));c.strokeStyle='#ffe18a';c.lineWidth=5;c.stroke()}
+  c.restore();
+ }
+ const poseText={pinch:'已捏合',point:'食指',palm:'手掌',open:'已张开',unknown:'看到手了'};
+ $('hint').textContent=help||(now<noteEnd?notice:loading?'前摄启动中 · 加载手势模型':ambig?'两只手请分开一点':run?'观察撞击':cam&&!seen.length?'伸出一只手 · 让手腕和指尖都入镜':pausedHold?'球已停住 · 在任意位置重新捏合':s.t>0?(cam?'摊掌拨时间 · 食指看切面 · 捏合再抓球':'拖动时间条倒回 · 上下拖沙盘看切面'):hold!=null||drag?'已抓住 · 上下移动，张开手放球':cam?'不用对准球 · 拇指和食指碰在一起':'按住亮球，提起再松开');
+ $('status').textContent=show?'预设演示':cam?(ambig?'暂停':pausedHold?'等你接回':hold!=null?'已抓住':seen.length?seen.map(v=>poseText[v.pose]).join(' + '):'等待手入镜'):'触控体验';
+ $('demo').textContent=show?'结束演示':'看演示';$('play').textContent=run?'暂停':s.t===1?'重放':s.t>0?'继续':'落球';$('section').textContent=s.cut==null?'划开沙盘':'合上切面';$('replay').disabled=!hasRecord;$('replay').value=Math.round(s.t*1000);
 }
 reset();requestAnimationFrame(paint);
 })();
