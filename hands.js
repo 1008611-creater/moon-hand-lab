@@ -1,0 +1,135 @@
+﻿// Local-only front camera input. Detector and model come from the host page.
+(() => {
+  'use strict';
+  const clip = n => Math.max(0, Math.min(1, n));
+  const center = (...points) => ({
+    x: points.reduce((v,p) => v+p.x,0)/points.length,
+    y: points.reduce((v,p) => v+p.y,0)/points.length
+  });
+  const palm = p => center(p[0],p[5],p[9],p[13],p[17]);
+  let sequence = 0;
+  window.startHands = async function startHands(video, onFrame, onError, signal) {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('当前页面无法访问前摄，请用支持摄像头的安全页面打开。');
+    let stream, detector, raf=0, stopped=false, lastVideoTime=-1, lastFrame=0, tracks=[];
+    const stop = () => {
+      if (stopped) return;
+      stopped=true;
+      cancelAnimationFrame(raf);
+      window.removeEventListener('pagehide',stop);signal?.removeEventListener('abort',stop);
+      for (const track of stream?.getTracks() || []) {
+        track.onended=null;
+        track.stop();
+      }
+      if (video.srcObject===stream) {video.pause();video.srcObject=null;}
+      detector?.close?.(); detector=null; tracks=[];
+    };
+    const fail = err => {
+      if (stopped) return;
+      stop(); onFrame([],true); onError?.(err);
+    };
+    window.addEventListener('pagehide',stop);signal?.addEventListener('abort',stop,{once:true});if(signal?.aborted){stop();return stop;}
+    try {
+      stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{
+        facingMode:{ideal:'user'}, width:{ideal:960}, height:{ideal:540}, frameRate:{ideal:30,max:30}
+      }});
+      if (stopped) {stream.getTracks().forEach(t=>t.stop());return stop;}
+      const camera=stream.getVideoTracks()[0];
+      // Desktop webcams often have no facingMode metadata. Never use a known rear camera.
+      if (!camera || ['environment','left','right'].includes(camera.getSettings?.().facingMode)) throw new Error('没有可用的前置摄像头。');
+      video.muted=true;video.playsInline=true;video.srcObject=stream;
+      await video.play();
+      if(stopped) return stop;
+      detector=await window.makeDetector();
+      if(stopped) {detector?.close?.();return stop;}
+      camera.onended=()=>fail(new Error('摄像头已断开。'));
+      if (camera.readyState==='ended') throw new Error('摄像头已断开。');
+    } catch(err) {stop();throw err;}
+
+    function interpret(result,now) {
+      const ratio=video.videoWidth/video.videoHeight;
+      const dist=(a,b)=>Math.hypot((a.x-b.x)*ratio,a.y-b.y);
+      const hands=[];
+      for (let i=0;i<(result.landmarks?.length||0);i++) {
+        const raw=result.landmarks[i];
+        if (raw.length!==21 || raw.some(p=>!Number.isFinite(p.x+p.y))) continue;
+        const p=raw.map(v=>({x:1-v.x,y:v.y}));
+        const span=dist(p[0],p[9]);
+        if (span<.038 || span<dist(p[5],p[17])*.47) continue;
+        const label=(result.handedness || result.handednesses)?.[i]?.[0];
+        hands.push({p,span,side:label?.score>.79?label.categoryName:null});
+      }
+      tracks=tracks.filter(t=>now-t.at<1150);
+      const pause=()=>{for(const t of tracks){t.pose='unknown';t.count=0;t.gap=true;}onFrame([],true);};
+      if (!hands.length) {for(const t of tracks){t.pose='unknown';t.count=0;t.gap=true;}onFrame([],false);return;}
+      if (hands.length===2) {
+        const [a,b]=hands, avg=(a.span+b.span)/2;
+        if(dist(a.p[0],b.p[0])<.62*avg || dist(palm(a.p),palm(b.p))<.59*avg) return pause();
+      }
+      // Assign jointly: detection order is not an identity. Wrist motion dominates.
+      const cost=(h,t)=>{
+        const scale=(h.span+t.span)/2;
+        const travel=dist(h.p[0],t.wrist)/scale;
+        const opposite=h.side && t.side && h.side!==t.side;
+        return travel + (opposite ? 2.4 : 0) + Math.abs(Math.log(h.span/t.span))*.35;
+      };
+      const possibilities=[];
+      function choose(i,assigned,sum) {
+        if(i===hands.length){possibilities.push({assigned,sum});return;}
+        for(const t of tracks)if(!assigned.includes(t))choose(i+1,[...assigned,t],sum+cost(hands[i],t));
+        if(tracks.length+assigned.filter(x=>!x).length<2)choose(i+1,[...assigned,null],sum+2.1);
+      }
+      choose(0,[],0);possibilities.sort((a,b)=>a.sum-b.sum);
+      if(tracks.length && possibilities.length>1 && possibilities[1].sum-possibilities[0].sum<.28) return pause();
+      const owners=possibilities[0].assigned;
+      if (owners.some((t,i)=>t && cost(hands[i],t)>2.18)) return pause();
+      for(const t of tracks) if(!owners.includes(t)){t.pose='unknown';t.count=0;t.gap=true;}
+      const out=hands.map(({p,span,side},i)=>{
+        let t=owners[i];
+        if(!t){t={id:++sequence,pose:'unknown',count:0,gap:true};tracks.push(t);}
+        if(now-t.at>230) {t.gap=true;t.pose='unknown';t.count=0;}
+        const pinch=dist(p[4],p[8])/span;
+        const extended=tip=>dist(p[tip],p[0])>dist(p[tip-2],p[0])*1.14 && dist(p[tip],p[tip-3])>dist(p[tip-2],p[tip-3])*1.32;
+        const index=extended(8),others=[12,16,20].filter(extended).length;
+        const clipped=[p[4],p[8]].some(v=>v.x<.008||v.y<.008||v.x>.992||v.y>.992);
+        let next='unknown';
+        if(!clipped){
+          if(pinch<.30 || (t.pose==='pinch' && pinch<.51))next='pinch';
+          else if(pinch>=.51) {
+            if(index && others>=2)next='palm';
+            else if(index && others===0)next='point';
+            else if(index || others>0)next='open';
+          }
+        }
+        if(next!==t.candidate){t.candidate=next;t.count=0;}
+        t.count++;
+        // Suppress tentative releases instead of moving the ball with spreading fingers.
+        const pending=next!==t.pose && t.count<2;
+        if(!pending)t.pose=next;
+        const pose=pending?'unknown':t.pose;
+        const move=t.gap?1:Math.max(dist(p[8],t.p[8]),dist(p[4],t.p[4]))/span;
+        const a=t.gap?1:Math.min(.91,.38+move*1.65);
+        const points=p.map((v,j)=>({x:clip(t.gap?v.x:t.p[j].x*(1-a)+v.x*a),y:clip(t.gap?v.y:t.p[j].y*(1-a)+v.y*a)}));
+        Object.assign(t,{at:now,wrist:p[0],span,side:side||t.side,p:points,gap:false});
+        const aim=pose==='point'?points[8]:pose==='palm'?palm(points):center(points[4],points[8]);
+        return {id:t.id,x:aim.x,y:aim.y,pose,points};
+      });
+      onFrame(out,false);
+    }
+    function tick(){
+      if(stopped)return;
+      try {
+        const now=performance.now();
+        if(video.readyState>=2 && video.videoHeight && video.currentTime!==lastVideoTime && now-lastFrame>=30){
+          lastVideoTime=video.currentTime;lastFrame=now;
+          interpret(detector.detectForVideo(video,now),now);
+        } else if(now-lastFrame>320 && tracks.length) {
+          for(const t of tracks){t.pose='unknown';t.gap=true;t.count=0;}
+          onFrame([],true);lastFrame=now;
+        }
+      } catch(e){fail(e);return;}
+      if(!stopped)raf=requestAnimationFrame(tick);
+    }
+    raf=requestAnimationFrame(tick);return stop;
+  };
+})();
+
